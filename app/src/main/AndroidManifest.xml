@@ -7,6 +7,8 @@
     <!-- Optional: resolve subscription id -> carrier/SIM label. App works without it. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <!-- Optional: resolve numbers -> contact names and export vCards. App works without it. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- NOTE: no INTERNET permission is declared. The app cannot reach the network. -->
 

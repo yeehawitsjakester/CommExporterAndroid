@@ -3,6 +3,7 @@ package com.yeehawitsjake.commexport.export
 import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.yeehawitsjake.commexport.data.ContactsRepository
 import com.yeehawitsjake.commexport.data.SmsRepository
 import com.yeehawitsjake.commexport.model.CallEntry
 import com.yeehawitsjake.commexport.model.ExportFormat
@@ -13,6 +14,7 @@ import com.yeehawitsjake.commexport.model.SmsThread
 data class ExportResult(
     val filesWritten: Int,
     val mediaCopied: Int,
+    val vcardsWritten: Int,
     val threadsExported: Int,
     val callsExported: Int,
     val warnings: List<String>,
@@ -30,13 +32,15 @@ data class ExportResult(
 class ExportManager(
     private val context: Context,
     private val smsRepo: SmsRepository,
+    private val contacts: ContactsRepository,
 ) {
     private val warnings = ArrayList<String>()
     private var filesWritten = 0
     private var mediaCopied = 0
+    private var vcardsWritten = 0
 
     private fun reset() {
-        warnings.clear(); filesWritten = 0; mediaCopied = 0
+        warnings.clear(); filesWritten = 0; mediaCopied = 0; vcardsWritten = 0
     }
 
     private fun root(treeUri: Uri): DocumentFile? =
@@ -44,7 +48,13 @@ class ExportManager(
 
     // ---- public entry points ----------------------------------------------
 
-    fun exportCalls(treeUri: Uri, calls: List<CallEntry>, formats: Set<ExportFormat>): ExportResult {
+    fun exportCalls(
+        treeUri: Uri,
+        calls: List<CallEntry>,
+        formats: Set<ExportFormat>,
+        includeVCard: Boolean,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): ExportResult {
         reset()
         val base = root(treeUri)
         if (base == null) {
@@ -57,6 +67,8 @@ class ExportManager(
             warnings += "Could not create cea/calls folder."
             return summary(0, 0)
         }
+        val total = formats.size + (if (includeVCard) 1 else 0)
+        var done = 0
         for (f in formats) {
             val content = when (f) {
                 ExportFormat.CSV -> Formatters.callsCsv(calls)
@@ -65,6 +77,12 @@ class ExportManager(
                 ExportFormat.HTML -> Formatters.callsHtml(calls)
             }
             writeText(callsDir, "calls.${f.ext}", mimeFor(f), content)
+            onProgress(++done, total)
+        }
+        if (includeVCard) {
+            val numbers = calls.mapNotNull { it.number }.distinct()
+            writeVCards(callsDir, numbers, "contacts.vcf")
+            onProgress(++done, total)
         }
         return summary(threads = 0, calls = calls.size)
     }
@@ -74,6 +92,8 @@ class ExportManager(
         threads: List<Pair<SmsThread, List<Message>>>,
         formats: Set<ExportFormat>,
         includeMedia: Boolean,
+        includeVCard: Boolean,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): ExportResult {
         reset()
         val base = root(treeUri)
@@ -87,11 +107,15 @@ class ExportManager(
             warnings += "Could not create cea/sms folder."
             return summary(0, 0)
         }
+        val total = threads.size
+        var done = 0
         for ((thread, messages) in threads) {
+            // Folder name stays the raw number so the number is preserved on disk.
             val folderName = sanitize(thread.displayAddress).ifBlank { "thread_${thread.threadId}" }
             val threadDir = ensureDir(smsRoot, folderName)
             if (threadDir == null) {
                 warnings += "Could not create folder for $folderName."
+                onProgress(++done, total)
                 continue
             }
             for (f in formats) {
@@ -104,8 +128,37 @@ class ExportManager(
                 writeText(threadDir, "export.${f.ext}", mimeFor(f), content)
             }
             if (includeMedia) copyMedia(threadDir, messages)
+            if (includeVCard) writeVCards(threadDir, thread.addresses, "contact.vcf")
+            onProgress(++done, total)
         }
         return summary(threads = threads.size, calls = 0)
+    }
+
+    /** Writes a single .vcf containing the vCards of every matched number. */
+    private fun writeVCards(dir: DocumentFile, numbers: List<String>, fileName: String) {
+        val cards = numbers.mapNotNull { contacts.vCardFor(it) }
+        if (cards.isEmpty()) return
+        try {
+            deleteIfExists(dir, fileName)
+            val file = dir.createFile("text/vcard", fileName)
+            if (file == null) {
+                warnings += "Could not create $fileName."
+                return
+            }
+            context.contentResolver.openOutputStream(file.uri)?.use { out ->
+                cards.forEachIndexed { i, bytes ->
+                    out.write(bytes)
+                    // Ensure a separator between concatenated vCards.
+                    if (i < cards.size - 1 && bytes.isNotEmpty() && bytes.last() != '\n'.code.toByte()) {
+                        out.write('\n'.code)
+                    }
+                }
+                vcardsWritten += cards.size
+                filesWritten++
+            } ?: run { warnings += "Could not write $fileName." }
+        } catch (t: Throwable) {
+            warnings += "$fileName failed: ${t.message}"
+        }
     }
 
     // ---- helpers -----------------------------------------------------------
@@ -185,6 +238,7 @@ class ExportManager(
     private fun summary(threads: Int, calls: Int) = ExportResult(
         filesWritten = filesWritten,
         mediaCopied = mediaCopied,
+        vcardsWritten = vcardsWritten,
         threadsExported = threads,
         callsExported = calls,
         warnings = warnings.toList(),

@@ -40,10 +40,20 @@ data class SmsThread(
     val snippet: String?,
     val lastDate: Long,
     val archived: Boolean,
+    /** Resolved contact name(s), aligned by index with [addresses]; null when unmatched. */
+    val contactNames: List<String?> = emptyList(),
 ) {
-    /** Human display name for the thread (joined addresses). */
+    /** Raw address(es), always kept verbatim. */
     val displayAddress: String
         get() = if (addresses.isEmpty()) "(unknown)" else addresses.joinToString(", ")
+
+    /** Contact name(s) if any were resolved, else null. */
+    val contactLabel: String?
+        get() = contactNames.filterNotNull().distinct().takeIf { it.isNotEmpty() }?.joinToString(", ")
+
+    /** "Name (number)" when resolved, otherwise just the number(s). */
+    val title: String
+        get() = contactLabel?.let { "$it ($displayAddress)" } ?: displayAddress
 }
 
 /** A single MMS part: either inline text or a media/file attachment. */
@@ -63,6 +73,8 @@ data class Message(
     val threadId: Long,
     val isMms: Boolean,
     val address: String?,
+    /** Resolved contact name for [address]; the number itself is always kept. */
+    val contactName: String?,
     val fromNumber: String?,
     val toNumbers: List<String>,
     val typeLabel: String,

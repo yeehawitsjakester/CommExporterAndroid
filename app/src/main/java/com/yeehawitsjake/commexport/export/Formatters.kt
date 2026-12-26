@@ -140,7 +140,8 @@ object Formatters {
     // ========================================================================
 
     private val msgColumns = listOf(
-        "id", "kind", "direction", "type", "address", "from_number", "to_numbers",
+        "id", "kind", "direction", "type", "address", "contact_name",
+        "from_number", "to_numbers",
         "timestamp", "timestamp_epoch_ms", "date_sent", "subject", "body",
         "read", "seen", "subscription_id", "service_center", "status", "protocol",
         "attachments"
@@ -155,6 +156,7 @@ object Formatters {
         if (m.outgoing) "outgoing" else "incoming",
         m.typeLabel,
         m.address,
+        m.contactName,
         m.fromNumber,
         m.toNumbers.joinToString("; "),
         ts(m.date),
@@ -180,6 +182,7 @@ object Formatters {
         append("{\n")
         append("  \"thread_id\": ${thread.threadId},\n")
         append("  \"addresses\": [${thread.addresses.joinToString(", ") { jsonStr(it) }}],\n")
+        append("  \"contact_names\": [${thread.contactNames.joinToString(", ") { jsonStr(it) }}],\n")
         append("  \"archived\": ${thread.archived},\n")
         append("  \"message_count\": ${messages.size},\n")
         append("  \"messages\": [\n")
@@ -200,6 +203,7 @@ object Formatters {
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         append("<thread id=\"${thread.threadId}\" archived=\"${thread.archived}\" ")
         append("addresses=\"${xml(thread.addresses.joinToString("; "))}\" ")
+        append("contacts=\"${xml(thread.contactLabel ?: "")}\" ")
         append("count=\"${messages.size}\">\n")
         for (m in messages) {
             append("  <message>\n")
@@ -220,8 +224,8 @@ object Formatters {
 
     /** Chat-style HTML. Media is referenced relative to the thread folder (media/<file>). */
     fun messagesHtml(thread: SmsThread, messages: List<Message>): String = buildString {
-        append(htmlHead("Conversation · ${thread.displayAddress}", chat = true))
-        append("<h1>${html(thread.displayAddress)}</h1>\n")
+        append(htmlHead("Conversation · ${thread.title}", chat = true))
+        append("<h1>${html(thread.title)}</h1>\n")
         append("<p class=\"meta\">${messages.size} messages")
         if (thread.archived) append(" · archived")
         append(" · exported ${ts(System.currentTimeMillis())}</p>\n")

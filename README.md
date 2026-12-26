@@ -17,11 +17,16 @@ permissions strictly required to read the data you ask it to export.
     (incoming/outgoing/missed/rejected/blocked/voicemail/answered-externally),
     timestamp, duration, SIM/subscription, country ISO, geocoded location, call
     features (video/HD/wifi/RTT), number presentation, and a best-effort outcome hint.
+- **Contact resolution** — numbers are resolved to contact names (when contacts
+  access is granted), and matched contacts can be exported as **vCard (`.vcf`)**
+  files. The raw number is **always kept** in every output, name or no name.
 - **Date range** — optional start/stop filter for both messages and calls.
 - **Formats** — CSV, JSON, XML, and HTML (any combination at once).
   - HTML for a conversation renders as a readable chat with inline images.
   - HTML for calls renders as a sortable-looking table.
-- **Theme** — light (blue/white) or dark (OLED true-black), or follow the system.
+- **Progress** — a progress bar tracks long exports (per-conversation for SMS).
+- **Theme** — light (blue/white) or dark (OLED true-black), follow-system, or
+  **Material You dynamic color** (Android 12+, driven by your wallpaper).
 
 ## Storage layout
 
@@ -34,10 +39,15 @@ no storage permission needed), in a `cea/` subtree:
     ├── sms/
     │   └── +12223334444/
     │       ├── export.csv | export.json | export.xml | export.html
-    │       └── media/            (MMS attachments)
+    │       ├── contact.vcf        (matched contact, if any)
+    │       └── media/             (MMS attachments)
     └── calls/
-        └── calls.csv | calls.json | calls.xml | calls.html
+        ├── calls.csv | calls.json | calls.xml | calls.html
+        └── contacts.vcf           (matched contacts, if any)
 ```
+
+The conversation folder is named after the raw number, so the number is
+preserved on disk as well as inside every file.
 
 ## Permissions
 
@@ -47,6 +57,7 @@ no storage permission needed), in a `cea/` subtree:
 | `READ_CALL_LOG` | Read the call log | Yes, for calls |
 | `READ_PHONE_STATE` | Map subscription id → carrier/SIM label | Optional (degrades to raw sub id) |
 | `READ_PHONE_NUMBERS` | Read a SIM's own number when available | Optional |
+| `READ_CONTACTS` | Resolve numbers → names and export vCards | Optional (numbers kept regardless) |
 
 There is **no `INTERNET` permission** — the app cannot reach the network. Backup is
 disabled so exported paths and settings are not swept into cloud backups.
@@ -83,8 +94,9 @@ app/src/main/java/com/yeehawitsjake/commexport/
 ├── MainViewModel.kt           UI state, export orchestration
 ├── model/Models.kt            data classes + enums
 ├── data/
-│   ├── Prefs.kt               local settings (folder, theme, include-media)
+│   ├── Prefs.kt               local settings (folder, theme, dynamic color, toggles)
 │   ├── SimRepository.kt       subscription id -> SIM info
+│   ├── ContactsRepository.kt  number -> contact name + vCard (cached)
 │   ├── SmsRepository.kt       threads, SMS+MMS messages, MMS parts
 │   └── CallLogRepository.kt   call log reader
 ├── export/

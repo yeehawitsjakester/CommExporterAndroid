@@ -24,6 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
@@ -53,6 +54,7 @@ import com.yeehawitsjake.commexport.UiState
 import com.yeehawitsjake.commexport.model.ExportFormat
 import com.yeehawitsjake.commexport.model.SmsThread
 import com.yeehawitsjake.commexport.model.ThemeMode
+import com.yeehawitsjake.commexport.ui.theme.dynamicColorSupported
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,6 +99,14 @@ fun CommExportApp(
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            if (state.busy) {
+                val p = state.exportProgress
+                if (p != null) {
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
             when (tab) {
                 0 -> SmsScreen(state, vm, onRequestPermissions, onPickFolder)
                 1 -> CallsScreen(state, vm, onRequestPermissions, onPickFolder)
@@ -165,8 +175,16 @@ private fun ThreadRow(thread: SmsThread, checked: Boolean, onToggle: () -> Unit)
             Checkbox(checked = checked, onCheckedChange = { onToggle() })
             Column(Modifier.fillMaxWidth()) {
                 Row {
-                    Text(thread.displayAddress, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth(0.8f))
+                    Text(
+                        thread.contactLabel ?: thread.displayAddress,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth(0.8f),
+                    )
                     if (thread.archived) Text("archived", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+                }
+                // Always show the raw number, even when a contact name is resolved.
+                if (thread.contactLabel != null) {
+                    Text(thread.displayAddress, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
                 }
                 thread.snippet?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -237,22 +255,50 @@ private fun SettingsScreen(state: UiState, vm: MainViewModel, onPickFolder: () -
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RadioButton(selected = state.themeMode == mode, onClick = { vm.setThemeMode(mode) })
+                RadioButton(
+                    selected = state.themeMode == mode,
+                    enabled = !state.dynamicColor,
+                    onClick = { vm.setThemeMode(mode) },
+                )
                 Text(mode.label)
             }
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(
+                checked = state.dynamicColor,
+                enabled = dynamicColorSupported,
+                onCheckedChange = { vm.setDynamicColor(it) },
+            )
+            Text(
+                if (dynamicColorSupported) "  Material You dynamic color (uses your wallpaper)"
+                else "  Dynamic color needs Android 12+",
+                Modifier.fillMaxWidth(),
+            )
+        }
 
         HorizontalDivider()
+        Text("Export content", fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = state.includeMedia, onCheckedChange = { vm.setIncludeMedia(it) })
-            Spacer(Modifier.height(0.dp))
             Text("  Include MMS media attachments", Modifier.fillMaxWidth())
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = state.includeVCard, onCheckedChange = { vm.setIncludeVCard(it) })
+            Text("  Export matched contacts as vCard (.vcf)", Modifier.fillMaxWidth())
+        }
+        if (state.includeVCard && !state.hasContactsPerm) {
+            Text(
+                "Grant contacts access to resolve names and write vCards. Numbers are always " +
+                    "kept regardless.",
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+            )
         }
 
         HorizontalDivider()
         Text(
             "CommExport is fully offline: no internet permission, no analytics. It only " +
-                "reads your messages and call log to write the files you ask for.",
+                "reads your messages, call log and (optionally) contacts to write the files " +
+                "you ask for.",
             style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
         )
     }

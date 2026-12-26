@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yeehawitsjake.commexport.data.CallLogRepository
+import com.yeehawitsjake.commexport.data.ContactsRepository
 import com.yeehawitsjake.commexport.data.Prefs
 import com.yeehawitsjake.commexport.data.SimRepository
 import com.yeehawitsjake.commexport.data.SmsRepository
@@ -27,9 +28,12 @@ data class UiState(
     val hasSmsPerm: Boolean = false,
     val hasCallPerm: Boolean = false,
     val hasPhonePerm: Boolean = false,
+    val hasContactsPerm: Boolean = false,
     val treeUri: String? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = false,
     val includeMedia: Boolean = true,
+    val includeVCard: Boolean = true,
     val threads: List<SmsThread> = emptyList(),
     val selectedThreadIds: Set<Long> = emptySet(),
     val formats: Set<ExportFormat> = setOf(ExportFormat.JSON),
@@ -37,6 +41,8 @@ data class UiState(
     val endMs: Long? = null,
     val callCount: Int? = null,
     val busy: Boolean = false,
+    /** 0f..1f when a determinate export is running; null = indeterminate/none. */
+    val exportProgress: Float? = null,
     val lastResult: ExportResult? = null,
     val statusMessage: String? = null,
 )
@@ -44,26 +50,36 @@ data class UiState(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = Prefs(app)
-    private val smsRepo = SmsRepository(app)
-    private val callRepo = CallLogRepository(app)
+    private val contactsRepo = ContactsRepository(app)
+    private val smsRepo = SmsRepository(app, contactsRepo)
+    private val callRepo = CallLogRepository(app, contactsRepo)
     private val simRepo = SimRepository(app)
-    private val exporter = ExportManager(app, smsRepo)
+    private val exporter = ExportManager(app, smsRepo, contactsRepo)
 
     private val _state = MutableStateFlow(
         UiState(
             treeUri = prefs.treeUri,
             themeMode = prefs.themeMode,
+            dynamicColor = prefs.dynamicColor,
             includeMedia = prefs.includeMedia,
+            includeVCard = prefs.includeVCard,
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     // ---- permissions / folder ----------------------------------------------
 
-    fun updatePermissions(sms: Boolean, call: Boolean, phone: Boolean) {
-        _state.update { it.copy(hasSmsPerm = sms, hasCallPerm = call, hasPhonePerm = phone) }
-        if (sms) refreshThreads()
-        if (call) refreshCallCount()
+    fun updatePermissions(sms: Boolean, call: Boolean, phone: Boolean, contacts: Boolean) {
+        val prev = _state.value
+        _state.update {
+            it.copy(
+                hasSmsPerm = sms, hasCallPerm = call,
+                hasPhonePerm = phone, hasContactsPerm = contacts,
+            )
+        }
+        // Re-read when access newly appears (contacts changes resolved names too).
+        if (sms && (!prev.hasSmsPerm || contacts != prev.hasContactsPerm)) refreshThreads()
+        if (call && (!prev.hasCallPerm || contacts != prev.hasContactsPerm)) refreshCallCount()
     }
 
     fun setTreeUri(uri: Uri?) {
@@ -79,6 +95,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setIncludeMedia(value: Boolean) {
         prefs.includeMedia = value
         _state.update { it.copy(includeMedia = value) }
+    }
+
+    fun setIncludeVCard(value: Boolean) {
+        prefs.includeVCard = value
+        _state.update { it.copy(includeVCard = value) }
+    }
+
+    fun setDynamicColor(value: Boolean) {
+        prefs.dynamicColor = value
+        _state.update { it.copy(dynamicColor = value) }
     }
 
     // ---- selection / options ------------------------------------------------
@@ -139,7 +165,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else s.selectedThreadIds.toList()
         if (targetIds.isEmpty()) { setStatus("No conversations selected."); return }
 
-        _state.update { it.copy(busy = true) }
+        _state.update { it.copy(busy = true, exportProgress = 0f) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val bundles = targetIds.mapNotNull { id ->
@@ -147,14 +173,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val msgs: List<Message> = smsRepo.messagesForThread(id, s.startMs, s.endMs)
                     thread to msgs
                 }
-                exporter.exportThreads(uri, bundles, s.formats, s.includeMedia)
+                exporter.exportThreads(uri, bundles, s.formats, s.includeMedia, s.includeVCard) { done, total ->
+                    _state.update { it.copy(exportProgress = if (total > 0) done.toFloat() / total else null) }
+                }
             }
             _state.update {
                 it.copy(
                     busy = false,
+                    exportProgress = null,
                     lastResult = result,
                     statusMessage = "Exported ${result.threadsExported} conversation(s): " +
-                        "${result.filesWritten} file(s), ${result.mediaCopied} attachment(s).",
+                        "${result.filesWritten} file(s), ${result.mediaCopied} attachment(s)" +
+                        (if (result.vcardsWritten > 0) ", ${result.vcardsWritten} vCard(s)" else "") + ".",
                 )
             }
         }
@@ -168,19 +198,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (s.formats.isEmpty()) { setStatus("Select at least one format."); return }
 
-        _state.update { it.copy(busy = true) }
+        _state.update { it.copy(busy = true, exportProgress = null) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 val sims = simRepo.load()
                 val calls: List<CallEntry> = callRepo.listCalls(s.startMs, s.endMs, sims)
-                exporter.exportCalls(uri, calls, s.formats)
+                exporter.exportCalls(uri, calls, s.formats, s.includeVCard) { done, total ->
+                    _state.update { it.copy(exportProgress = if (total > 0) done.toFloat() / total else null) }
+                }
             }
             _state.update {
                 it.copy(
                     busy = false,
+                    exportProgress = null,
                     lastResult = result,
                     statusMessage = "Exported ${result.callsExported} call(s): " +
-                        "${result.filesWritten} file(s).",
+                        "${result.filesWritten} file(s)" +
+                        (if (result.vcardsWritten > 0) ", ${result.vcardsWritten} vCard(s)" else "") + ".",
                 )
             }
         }

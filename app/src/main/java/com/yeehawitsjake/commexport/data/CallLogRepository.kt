@@ -6,7 +6,10 @@ import com.yeehawitsjake.commexport.model.CallEntry
 import com.yeehawitsjake.commexport.model.SimInfo
 
 /** Reads the system call log. Read-only; requires READ_CALL_LOG. */
-class CallLogRepository(private val context: Context) {
+class CallLogRepository(
+    private val context: Context,
+    private val contacts: ContactsRepository,
+) {
 
     private val cr get() = context.contentResolver
 
@@ -50,12 +53,16 @@ class CallLogRepository(private val context: Context) {
                 val acct = if (acctIdx >= 0) c.getString(acctIdx) else null
                 val simLabel = sims[subId]?.label()
                     ?: acct?.let { "Account $it" }
+                val number = if (numIdx >= 0) c.getString(numIdx) else null
+                val cachedName = (if (nameIdx >= 0) c.getString(nameIdx) else null)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: contacts.nameFor(number) // fall back to live contact lookup; number kept
                 out += CallEntry(
                     id = if (idIdx >= 0) c.getLong(idIdx) else 0L,
-                    number = if (numIdx >= 0) c.getString(numIdx) else null,
+                    number = number,
                     normalizedNumber = if (normIdx >= 0) c.getString(normIdx) else null,
                     viaNumber = if (viaIdx >= 0) c.getString(viaIdx) else null,
-                    cachedName = if (nameIdx >= 0) c.getString(nameIdx) else null,
+                    cachedName = cachedName,
                     typeLabel = callTypeLabel(type),
                     date = if (dateIdx >= 0) c.getLong(dateIdx) else 0L,
                     durationSeconds = duration,

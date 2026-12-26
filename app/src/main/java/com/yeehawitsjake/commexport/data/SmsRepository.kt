@@ -12,7 +12,10 @@ import java.io.InputStream
 /**
  * Reads SMS + MMS from the system Telephony providers. Read-only; requires READ_SMS.
  */
-class SmsRepository(private val context: Context) {
+class SmsRepository(
+    private val context: Context,
+    private val contacts: ContactsRepository,
+) {
 
     private val cr get() = context.contentResolver
 
@@ -48,6 +51,7 @@ class SmsRepository(private val context: Context) {
                     snippet = if (snippetIdx >= 0) c.getString(snippetIdx) else null,
                     lastDate = if (dateIdx >= 0) c.getLong(dateIdx) else 0L,
                     archived = archivedIdx >= 0 && c.getInt(archivedIdx) == 1,
+                    contactNames = addresses.map { contacts.nameFor(it) },
                 )
             }
         }
@@ -120,6 +124,7 @@ class SmsRepository(private val context: Context) {
                     threadId = threadId,
                     isMms = false,
                     address = address,
+                    contactName = contacts.nameFor(address),
                     fromNumber = if (outgoing) null else address,
                     toNumbers = if (outgoing) listOfNotNull(address) else emptyList(),
                     typeLabel = smsTypeLabel(type),
@@ -166,6 +171,7 @@ class SmsRepository(private val context: Context) {
                 val outgoing = box == Telephony.Mms.MESSAGE_BOX_SENT ||
                     box == Telephony.Mms.MESSAGE_BOX_OUTBOX
                 val addrs = readMmsAddresses(mmsId)
+                val primaryAddress = addrs.from ?: addrs.to.firstOrNull()
                 val parts = readMmsParts(mmsId)
                 val textBody = parts.filter { !it.isMedia && !it.text.isNullOrEmpty() }
                     .joinToString("\n") { it.text!! }
@@ -174,7 +180,8 @@ class SmsRepository(private val context: Context) {
                     id = mmsId,
                     threadId = threadId,
                     isMms = true,
-                    address = addrs.from ?: addrs.to.firstOrNull(),
+                    address = primaryAddress,
+                    contactName = contacts.nameFor(primaryAddress),
                     fromNumber = addrs.from,
                     toNumbers = addrs.to,
                     typeLabel = mmsBoxLabel(box),

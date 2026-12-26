@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
         Manifest.permission.READ_CALL_LOG,
         Manifest.permission.READ_PHONE_STATE,
         Manifest.permission.READ_PHONE_NUMBERS,
+        Manifest.permission.READ_CONTACTS,
     )
 
     private val permissionLauncher =
@@ -46,7 +47,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
-            CommExportTheme(mode = state.themeMode) {
+            CommExportTheme(mode = state.themeMode, dynamicColor = state.dynamicColor) {
                 CommExportApp(
                     vm = viewModel,
                     onPickFolder = { folderLauncher.launch(null) },
@@ -66,6 +67,7 @@ class MainActivity : ComponentActivity() {
             sms = granted(Manifest.permission.READ_SMS),
             call = granted(Manifest.permission.READ_CALL_LOG),
             phone = granted(Manifest.permission.READ_PHONE_STATE),
+            contacts = granted(Manifest.permission.READ_CONTACTS),
         )
     }
 
