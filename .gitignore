@@ -11,3 +11,8 @@
 local.properties
 *.apk
 *.aab
+
+# Signing material — NEVER commit these
+*.keystore
+*.jks
+keystore.properties
